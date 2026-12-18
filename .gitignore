@@ -1,0 +1,10 @@
+.DS_Store
+.swift-cache/
+.scratch/
+.openai/
+PanelPlan.app/
+outputs/
+*.zip
+
+# Retained locally from an earlier visual direction; not used by the app.
+dist/panel-art.webp

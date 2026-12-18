@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#e7ecf2">
+  <meta name="description" content="A four-panel to-do board with a Dump Zone and checklists.">
+  <title>Panel Plan</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <div class="notebook">
+    <header class="masthead">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true"><i></i></div>
+        <h1>Panel Plan</h1>
+      </div>
+      <div class="masthead-actions">
+        <select id="board-view" class="button button-paper" aria-label="Board view">
+          <option value="all">All</option>
+          <option value="focus">Focus</option>
+          <option value="core">Core 4</option>
+        </select>
+        <button type="button" class="button button-paper" id="toggle-window" hidden>Open in Window</button>
+        <details class="list-menu" id="list-menu">
+          <summary class="button button-paper"><span class="list-icon" aria-hidden="true"></span> Lists <span class="chevron" aria-hidden="true"></span></summary>
+          <div class="menu-popover">
+            <fieldset>
+              <legend>Show side lists</legend>
+              <div id="visibility-options"></div>
+            </fieldset>
+            <button type="button" class="menu-create" id="create-list"><span aria-hidden="true">+</span> Create a list</button>
+          </div>
+        </details>
+        <button type="button" class="button button-ink" id="new-task" aria-keyshortcuts="N"><span class="button-plus" aria-hidden="true">+</span> New task</button>
+      </div>
+    </header>
+
+    <div class="focus-list" id="focus-list"></div>
+    <div class="workbench" id="workbench">
+      <main class="board" aria-labelledby="board-title">
+        <div class="section-bar">
+          <div class="section-title">
+            <h2 id="board-title">Task board</h2>
+            <span id="board-count" class="board-count"></span>
+          </div>
+        </div>
+        <div id="quadrants" class="quadrants"></div>
+        <div class="board-footer">
+          <span class="shortcuts"><kbd>N</kbd> New task</span>
+        </div>
+      </main>
+      <aside class="sidebar" id="sidebar" aria-labelledby="sidebar-title">
+        <div class="section-bar"><h2 id="sidebar-title">Side lists</h2></div>
+        <div id="side-lists" class="side-lists"></div>
+      </aside>
+    </div>
+    <footer class="app-footer">
+      <button type="button" id="clear-examples" class="text-button">Clear examples</button>
+      <button type="button" id="export-board" class="text-button">Export backup</button>
+      <button type="button" id="import-board" class="text-button">Import backup</button>
+      <button type="button" id="quit-app" class="text-button" hidden>Quit Panel Plan</button>
+      <input type="file" id="backup-file" accept=".json,application/json" hidden>
+    </footer>
+  </div>
+
+  <dialog id="action-dialog" aria-labelledby="action-title">
+    <div class="dialog-heading">
+      <h2 id="action-title">Task actions</h2>
+      <button type="button" class="icon-button close" data-close aria-label="Close task actions">×</button>
+    </div>
+    <div class="dialog-content">
+      <p id="action-task"></p>
+      <label>Move to <select id="move-destination" autofocus></select></label>
+      <div class="action-buttons">
+        <button type="button" id="edit-task" class="button button-paper">Edit details</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="task-dialog" aria-labelledby="task-dialog-title">
+    <form id="task-form">
+      <div class="dialog-heading">
+        <h2 id="task-dialog-title">New task</h2>
+        <button type="button" class="icon-button close" data-close aria-label="Close task editor">×</button>
+      </div>
+      <div class="dialog-content">
+        <label id="edit-title-label" hidden>Task <input name="title" type="text" required maxlength="200" disabled></label>
+        <div id="add-titles-label">
+          <label for="task-titles">Tasks</label>
+          <textarea id="task-titles" name="titles" data-task-lines rows="3" maxlength="12000" placeholder="One task per line" aria-describedby="task-lines-help" required></textarea>
+          <span class="field-help" id="task-lines-help">Shift+Enter for another task · Enter to save</span>
+        </div>
+        <label>Put it in <select name="destination"></select></label>
+        <label>Due date <span class="optional">Optional</span><input name="due" type="date"></label>
+        <div class="task-settings">
+          <label class="check-setting"><input name="daily" type="checkbox"> Repeat daily at 6 a.m.</label>
+          <label class="check-setting"><input name="starred" type="checkbox"> Add to Focus</label>
+        </div>
+      </div>
+      <div class="dialog-actions">
+        <button type="button" class="text-button danger" id="delete-task" hidden>Delete task</button>
+        <button type="submit" class="button button-ink" id="save-task">Add task</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="list-dialog" aria-labelledby="list-dialog-title">
+    <form id="list-form">
+      <div class="dialog-heading">
+        <h2 id="list-dialog-title">Create a list</h2>
+        <button type="button" class="icon-button close" data-close aria-label="Close list editor">×</button>
+      </div>
+      <div class="dialog-content">
+        <label>List title <input name="title" type="text" required maxlength="60" placeholder="e.g. Weekend errands" autofocus></label>
+        <label>Subtitle <span class="optional">Optional</span><input name="description" type="text" maxlength="80"></label>
+        <label class="color-setting">Header color <input name="color" type="color" value="#fae1a7"></label>
+        <label id="list-items-label">Items <span class="optional">One per line</span><textarea name="items" rows="5" maxlength="12000" placeholder="Pick up library books&#10;Drop off returns"></textarea></label>
+      </div>
+      <div class="dialog-actions">
+        <button type="button" class="text-button danger" id="delete-list" hidden>Delete list</button>
+        <button type="submit" class="button button-ink" id="save-list">Create list</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast" hidden><span id="toast-text" role="status"></span><button type="button" id="undo" hidden>Undo</button></div>
+  <noscript>Enable JavaScript to use Panel Plan.</noscript>
+</body>
+</html>
