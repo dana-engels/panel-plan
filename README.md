@@ -4,6 +4,18 @@ Panel Plan is a fast, offline-first macOS menu bar task board built around four 
 
 It opens as a compact menu bar panel for quick capture and can expand into a full, resizable window when more space is useful. Tasks stay on the Mac in `~/Library/Application Support/PanelPlan/Board.json`.
 
+## Download and install
+
+**[Download Panel Plan 2.5 (build 8) for macOS](https://github.com/dana-engels/panel-plan/releases/download/v2.5-build.8/Panel-Plan-2.5-build-8-macOS-arm64.zip)**
+
+Requires an Apple Silicon Mac running macOS 14 or later.
+
+1. Double-click the ZIP to extract `PanelPlan.app`.
+2. Quit any running copy of Panel Plan, then drag the extracted app into **Applications**. If prompted, replace the previous copy. Your existing board data stays in place.
+3. Open **PanelPlan** from Applications. Its icon appears in the menu bar.
+
+The download is ad-hoc signed and has no Apple notarization. If macOS blocks the first launch, verify that you downloaded it from this release and follow [Apple’s instructions](https://support.apple.com/en-us/102445).
+
 ## Features
 
 - Full-width **Focus** list for starred priorities
