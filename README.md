@@ -8,7 +8,7 @@ It opens as a compact menu bar panel for quick capture and can expand into a ful
 
 ## Download and install
 
-**[Download Panel Plan 2.5 (build 8) for macOS](https://github.com/dana-engels/panel-plan/releases/download/v2.5-build.8/Panel-Plan-2.5-build-8-macOS-arm64.zip)**
+**[Download Panel Plan 2.5 (build 9) for macOS](https://github.com/dana-engels/panel-plan/releases/download/v2.5-build.9/Panel-Plan-2.5-build-9-macOS-arm64.zip)**
 
 Requires an Apple Silicon Mac running macOS 14 or later.
 
@@ -83,4 +83,4 @@ swiftc -module-cache-path "$panel_test_dir/modules" native/BoardFile.swift tests
 
 ## Version
 
-Current release: **2.5 (build 8)**
+Current release: **2.5 (build 9)**
