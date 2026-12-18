@@ -442,3 +442,10 @@ dialog::backdrop { background: #251b16a8; }
   .brand h1 { font-size: 2rem; }
   .masthead-actions .button { min-height: 39px; padding-block: 7px; }
 }
+
+.storage-status {
+  border: 2px solid #8f3127;
+  background: var(--paper);
+  padding: 8px 12px;
+  margin-bottom: 15px;
+}

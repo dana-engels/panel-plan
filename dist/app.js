@@ -1,18 +1,15 @@
 'use strict';
 
-const panels = [
-  { id: 'deadline', title: 'Critical', description: 'Immediate & high-impact', color: '#f37b68' },
-  { id: 'develop', title: 'Architect', description: 'Strategic & long-term', color: '#84baf4' },
-  { id: 'upkeep', title: 'Maintain', description: 'Routine & delegated', color: '#a5cd73' },
-  { id: 'sandbox', title: 'Explore', description: 'Optional & capped', color: '#c6a4f2' },
-];
-const dump = { id: 'dump', title: 'Dump Zone', color: '#f7cb60' };
-const focus = { id: 'focus', title: 'Focus', description: 'Priorities first', color: '#ffd575' };
-const defaults = [focus, dump, ...panels];
-const views = ['all', 'focus', 'core'];
-const sideColor = '#fae1a7';
-const storageKey = 'panel-plan-v1';
-const bridge = window.webkit?.messageHandlers?.panelPlan;
+const {
+  panels, dump, focus, defaults, views, sideColor, localDate, dailyDate, nextDailyReset,
+  isTaskDone, setTaskDone, newId, examples, emptyBoard, listAppearance, taskBatch,
+  destinationLists, saveTasks, canMoveTask, tasksFor, boardView,
+} = PanelPlanBoard;
+const { storageKey, browserStore, decodeBoard } = PanelPlanPersistence;
+
+function listDetails(list, board = state) {
+  return PanelPlanBoard.listDetails(list, board);
+}
 
 const byId = (id) => document.getElementById(id);
 const ui = {
@@ -36,141 +33,21 @@ const ui = {
   undo: byId('undo'),
 };
 
-function dateKey(day) {
-  const month = String(day.getMonth() + 1).padStart(2, '0');
-  const date = String(day.getDate()).padStart(2, '0');
-  return `${day.getFullYear()}-${month}-${date}`;
-}
+const windowButton = byId('toggle-window');
+const native = PanelPlanNative.connect(window, {
+  setWindowed: (windowed) => {
+    windowButton.textContent = windowed ? 'Back to Menu Bar' : 'Open in Window';
+  },
+  importBackup,
+});
+const storage = native ?? browserStore(() => window.localStorage);
+const initial = native
+  ? (native.initial.status === 'ready' ? decodeBoard(native.initial.text) : native.initial)
+  : storage.refresh();
+let state = initial.board ?? (initial.status === 'missing' && !native ? examples() : emptyBoard());
+const blockedNativeSave = native && ['invalid', 'unavailable'].includes(initial.status);
+let saveSequence = 0;
 
-function localDate(offset = 0) {
-  const day = new Date();
-  day.setDate(day.getDate() + offset);
-  return dateKey(day);
-}
-
-function dailyDate(now = new Date()) {
-  const day = new Date(now);
-  if (day.getHours() < 6) day.setDate(day.getDate() - 1);
-  return dateKey(day);
-}
-
-function isTaskDone(task, day = dailyDate()) {
-  return task.daily ? task.completedDay === day : task.done;
-}
-
-function setTaskDone(task, done, day = dailyDate()) {
-  task.done = done;
-  if (done && task.daily) task.completedDay = day;
-  else delete task.completedDay;
-}
-
-function newId() {
-  return crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint32Array(4)), (number) => number.toString(16)).join('-');
-}
-
-function newTask(title, destination, due = '', daily = false, starred = false) {
-  return { id: newId(), title, destination, due, done: false, daily, starred };
-}
-
-function examples() {
-  const list = { id: 'example-errands', title: 'Weekend errands', example: true };
-  const tasks = [
-    ['Submit course assignment', 'deadline', localDate()],
-    ['Send revised floor plan', 'deadline', localDate(2)],
-    ['Finish internship application', 'deadline', localDate(5)],
-    ['Build a practice API endpoint', 'develop'],
-    ['Work through a Python lesson', 'develop'],
-    ['Outline the next study block', 'develop', '', true],
-    ['Order pantry staples', 'upkeep'],
-    ['Tidy up project files', 'upkeep'],
-    ['Pay the internet bill', 'upkeep', '', true],
-    ['Sketch a weekend app idea', 'sandbox'],
-    ['Try a new bread recipe', 'sandbox'],
-    ['Look into a standing desk shortcut', 'dump'],
-    ['Ideas for the garden beds', 'dump'],
-    ['Pick up library books', list.id],
-    ['Drop off returns', list.id, '', true],
-  ].map(([title, destination, due, done]) => ({ ...newTask(title, destination, due), done: !!done, example: true }));
-
-  return { ...emptyBoard(), tasks, lists: [list] };
-}
-
-function emptyBoard() {
-  return { tasks: [], lists: [], hidden: [], listSettings: {}, view: 'all' };
-}
-
-function listAppearance(value) {
-  return {
-    title: value.title.trim().slice(0, 60),
-    description: typeof value.description === 'string' ? value.description.trim().slice(0, 80) : '',
-    color: typeof value.color === 'string' && /^#[\da-f]{6}$/i.test(value.color) ? value.color : sideColor,
-  };
-}
-
-function listDetails(list, board = state) {
-  return { ...list, ...board.listSettings[list.id] };
-}
-
-function normalize(value) {
-  if (!value || !['tasks', 'lists', 'hidden'].every((key) => Array.isArray(value[key]))) return null;
-  const validId = (id) => typeof id === 'string' && /^[a-zA-Z0-9-]{1,100}$/.test(id);
-  const validTitle = (title) => typeof title === 'string' && title.trim().length > 0;
-  const destinations = new Set([dump.id, ...panels.map(({ id }) => id)]);
-  const originalListIds = new Set(value.lists.map((list) => list?.id));
-  const migratedLists = new Map();
-  const lists = [];
-  for (const list of value.lists) {
-    if (!list || !validId(list.id) || !validTitle(list.title)) continue;
-    let id = list.id;
-    if (['personal', 'daily', focus.id].includes(id)) {
-      let suffix = 1;
-      do { id = `custom-${list.id}-${suffix++}`; } while (originalListIds.has(id));
-    }
-    if (destinations.has(id)) continue;
-    destinations.add(id);
-    if (id !== list.id) migratedLists.set(list.id, id);
-    lists.push({ id, ...listAppearance(list), example: list.example === true });
-  }
-  const taskIds = new Set();
-  const tasks = [];
-  for (const task of value.tasks) {
-    if (!task || !validId(task.id) || !validTitle(task.title) || taskIds.has(task.id)) continue;
-    taskIds.add(task.id);
-    const original = migratedLists.get(task.destination) ?? task.destination;
-    const destination = destinations.has(original) ? original : dump.id;
-    const due = typeof task.due === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(task.due) ? task.due : '';
-    const daily = task.daily === true || original === 'daily';
-    const item = { id: task.id, title: task.title, destination, due, daily, starred: task.starred === true,
-      done: task.done === true, example: task.example === true };
-    if (daily && typeof task.completedDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(task.completedDay)) {
-      item.completedDay = task.completedDay;
-    }
-    tasks.push(item);
-  }
-  const sideIds = new Set([dump.id, ...lists.map(({ id }) => id)]);
-  const listSettings = {};
-  for (const list of defaults) {
-    const settings = value.listSettings?.[list.id];
-    if (settings && validTitle(settings.title)) listSettings[list.id] = listAppearance(settings);
-  }
-  return {
-    tasks, lists, listSettings, view: views.includes(value.view) ? value.view : 'all',
-    hidden: [...new Set(value.hidden.map((id) => migratedLists.get(id) ?? id).filter((id) => sideIds.has(id)))],
-  };
-}
-
-function readState() {
-  try {
-    return normalize(JSON.parse(localStorage.getItem(storageKey)));
-  } catch {
-    // The board can still be used in this session.
-  }
-  return null;
-}
-
-let state = bridge
-  ? (normalize(window.panelPlanInitialState) ?? emptyBoard())
-  : (readState() ?? examples());
 let editingTask = null;
 let actionTaskId = null;
 let editingList = null;
@@ -178,19 +55,42 @@ let undoAction;
 let toastTimer;
 let dailyTimer;
 let taskDrag = null;
+let pendingStorageRefresh = false;
+let approvedDeleteCount = null;
+const quickDrafts = new Map();
+const expandedLists = new Set();
 
-function saveState() {
-  try {
-    const json = JSON.stringify(state);
-    if (bridge) bridge.postMessage({ action: 'save', json });
-    else localStorage.setItem(storageKey, json);
-  } catch {
-    notify('Could not save. Export a backup to keep these changes.');
-  }
+const storageMessages = {
+  invalid: 'Saved data is damaged. The original was preserved. Export a backup to keep what is on screen.',
+  unavailable: 'Saved data could not be read. Export a backup before closing or reloading.',
+  conflict: 'Saved data changed elsewhere. Export a backup before closing or reloading.',
+  'write-failed': 'Changes are still on screen. Export a backup if saving continues to fail.',
+};
+
+function showStorageStatus(status) {
+  const message = storageMessages[status] ?? '';
+  const banner = byId('storage-status');
+  if (banner.textContent !== message) banner.textContent = message;
+  banner.hidden = !message;
+}
+
+async function saveState() {
+  const sequence = ++saveSequence;
+  const status = blockedNativeSave ? initial.status : await storage.save(state);
+  if (sequence === saveSequence) showStorageStatus(status);
+}
+
+function refreshBrowserState() {
+  if (native) return;
+  const latest = storage.refresh();
+  if (!latest) return;
+  showStorageStatus(latest.status);
+  if (latest.status === 'ready') state = latest.board;
+  if (latest.status === 'missing') state = examples();
 }
 
 function update(change) {
-  if (!bridge) state = readState() ?? state;
+  refreshBrowserState();
   change(state);
   render();
   saveState();
@@ -246,18 +146,16 @@ function taskMarkup(task, done, inFocus) {
     </li>`;
 }
 
-function taskList(destination, emptyMessage) {
+function taskList(destination, emptyMessage, day) {
   const inFocus = destination === focus.id;
-  const tasks = state.tasks.filter((task) => inFocus ? task.starred : task.destination === destination);
+  const tasks = tasksFor(state, destination);
   if (!tasks.length) return `<ul class="task-list"><li class="empty-note">${emptyMessage}</li></ul>`;
-  if (destination === 'deadline') tasks.sort((a, b) => (a.due || '9999-99-99').localeCompare(b.due || '9999-99-99'));
-  const day = dailyDate();
   const open = tasks.filter((task) => !isTaskDone(task, day));
   const recurringDone = tasks.filter((task) => task.daily && isTaskDone(task, day));
   const done = tasks.filter((task) => !task.daily && task.done);
   return `
     <ul class="task-list">${open.map((task) => taskMarkup(task, false, inFocus)).join('')}${recurringDone.map((task) => taskMarkup(task, true, inFocus)).join('')}${!open.length && !recurringDone.length ? '<li class="empty-note">No open tasks.</li>' : ''}</ul>
-    ${done.length ? `<details class="completed" data-completed="${escapeHtml(destination)}"><summary>${done.length} done</summary><ul class="task-list">${done.map((task) => taskMarkup(task, true, inFocus)).join('')}</ul></details>` : ''}`;
+    ${done.length ? `<details class="completed" data-completed="${escapeHtml(destination)}"><summary data-focus="completed-${escapeHtml(destination)}">${done.length} done</summary><ul class="task-list">${done.map((task) => taskMarkup(task, true, inFocus)).join('')}</ul></details>` : ''}`;
 }
 
 function destinationOptions(exclude = '') {
@@ -284,24 +182,24 @@ function listHeading(list, headClass) {
   </div>`;
 }
 
-function panelMarkup(list) {
+function panelMarkup(list, day) {
   const panel = listDetails(list);
   return `
     <section class="panel ${panel.id}" style="${listStyle(panel)}" data-drop-list="${panel.id}" aria-labelledby="title-${panel.id}">
       ${listHeading(panel, 'panel-head')}
-      ${taskList(panel.id, panel.id === focus.id ? 'Star a task or drag it here.' : 'No tasks to show.')}
+      ${taskList(panel.id, panel.id === focus.id ? 'Star a task or drag it here.' : 'No tasks to show.', day)}
       ${panel.id === focus.id ? '' : `<button type="button" class="panel-add" data-add-task="${panel.id}" data-focus="add-${panel.id}" aria-label="Add task to ${escapeHtml(panel.title)}"><span aria-hidden="true">+</span> Add task</button>`}
     </section>`;
 }
 
-function sideMarkup(list) {
+function sideMarkup(list, day) {
   const id = escapeHtml(list.id);
   const title = escapeHtml(list.title);
   const isDump = list.id === dump.id;
   return `
     <section class="side-card ${isDump ? 'dump' : ''}" style="${listStyle(list)}" data-drop-list="${id}" aria-labelledby="title-${id}">
       ${listHeading(list, 'side-head')}
-      ${taskList(list.id, isDump ? 'Nothing to sort right now.' : 'No items to show.')}
+      ${taskList(list.id, isDump ? 'Nothing to sort right now.' : 'No items to show.', day)}
       <form class="quick-add" data-quick-add="${id}">
         <textarea name="titles" data-task-lines rows="1" maxlength="12000" required placeholder="Add items…" aria-label="Add items to ${title}" title="Shift+Enter for another item · Enter to save" data-focus="quick-${id}"></textarea>
         <button type="submit" aria-label="Add to ${title}">+</button>
@@ -309,27 +207,33 @@ function sideMarkup(list) {
     </section>`;
 }
 
-function render() {
+function render(now = new Date()) {
   endTaskDrag();
   const focusKey = document.activeElement?.dataset.focus;
-  const expanded = new Set([...document.querySelectorAll('.completed[open]')].map((node) => node.dataset.completed));
-  const drafts = new Map([...ui.sideLists.querySelectorAll('.quick-add textarea')].map((input) => [input.dataset.focus, input.value]));
+  const sourceList = document.activeElement?.closest('[data-drop-list]')?.dataset.dropList;
+  for (const node of document.querySelectorAll('.completed')) {
+    if (node.open) expandedLists.add(node.dataset.completed);
+    else expandedLists.delete(node.dataset.completed);
+  }
+  for (const input of ui.sideLists.querySelectorAll('.quick-add textarea')) {
+    quickDrafts.set(input.dataset.focus, input.value);
+  }
   const sideLists = [dump, ...state.lists].map((list) => listDetails(list));
-  const visible = sideLists.filter((list) => !state.hidden.includes(list.id));
+  const projected = boardView(state);
   const tasks = state.tasks.filter((task) => panels.some((panel) => panel.id === task.destination));
-  const day = dailyDate();
+  const day = dailyDate(now);
   const open = tasks.filter((task) => !isTaskDone(task, day)).length;
 
   ui.boardCount.textContent = `${open} open · ${tasks.length - open} done`;
   ui.view.value = state.view;
-  ui.focus.hidden = state.view === 'core';
-  ui.focus.innerHTML = panelMarkup(focus);
-  ui.workbench.hidden = state.view === 'focus';
+  ui.focus.hidden = !projected.focusVisible;
+  ui.focus.innerHTML = projected.focusVisible ? panelMarkup(focus, day) : '';
+  ui.workbench.hidden = !projected.panels.length;
   ui.clearExamples.hidden = !state.tasks.some((task) => task.example) && !state.lists.some((list) => list.example);
-  ui.board.innerHTML = panels.map(panelMarkup).join('');
-  ui.sideLists.innerHTML = visible.map(sideMarkup).join('');
-  for (const node of document.querySelectorAll('.completed')) node.open = expanded.has(node.dataset.completed);
-  ui.sidebar.hidden = state.view === 'core' || visible.length === 0;
+  ui.board.innerHTML = projected.panels.map((list) => panelMarkup(list, day)).join('');
+  ui.sideLists.innerHTML = projected.sideLists.map((list) => sideMarkup(listDetails(list), day)).join('');
+  for (const node of document.querySelectorAll('.completed')) node.open = expandedLists.has(node.dataset.completed);
+  ui.sidebar.hidden = projected.sideLists.length === 0;
   ui.workbench.classList.toggle('lists-hidden', ui.sidebar.hidden);
 
   ui.visibility.innerHTML = sideLists.map((list) => {
@@ -339,14 +243,18 @@ function render() {
   }).join('');
 
   for (const input of ui.sideLists.querySelectorAll('.quick-add textarea')) {
-    input.value = drafts.get(input.dataset.focus) ?? '';
+    input.value = quickDrafts.get(input.dataset.focus) ?? '';
     sizeQuickEntry(input);
   }
-  if (focusKey) focusControl(focusKey);
+  if (focusKey && !focusControl(focusKey) && sourceList) {
+    if (!focusControl(`completed-${sourceList}`) && !focusControl(`list-${sourceList}`)) ui.view.focus();
+  }
 }
 
 function focusControl(key) {
-  document.querySelector(`[data-focus="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
+  const control = document.querySelector(`[data-focus="${CSS.escape(key)}"]`);
+  control?.focus({ preventScroll: true });
+  return control === document.activeElement;
 }
 
 function notify(message, undo) {
@@ -370,13 +278,15 @@ function requireTitle(input) {
   return title;
 }
 
-function taskTitles(input) {
-  const titles = input.value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-  const message = !titles.length ? 'Enter at least one task.' :
-    titles.some((title) => title.length > 200) ? 'Keep each task to 200 characters or fewer.' : '';
+function taskTitles(input, required = true) {
+  const { titles, error } = taskBatch(input.value);
+  const message = error || (required && !titles.length ? 'Enter at least one task.' : '');
   input.setCustomValidity(message);
-  if (message) input.reportValidity();
-  return message ? [] : titles;
+  if (message) {
+    input.reportValidity();
+    return null;
+  }
+  return titles;
 }
 
 function sizeQuickEntry(input) {
@@ -414,11 +324,15 @@ function openList(list = null) {
   const fields = ui.listForm.elements;
   fields.title.value = details?.title ?? '';
   fields.title.setCustomValidity('');
+  fields.items.disabled = !!list;
+  fields.items.setCustomValidity('');
   fields.description.value = details?.description ?? '';
   fields.color.value = details?.color ?? sideColor;
   byId('list-dialog-title').textContent = list ? 'Edit list' : 'Create a list';
   byId('list-items-label').hidden = !!list;
   byId('delete-list').hidden = !list || defaults.some(({ id }) => id === list.id);
+  byId('delete-list-confirmation').hidden = true;
+  approvedDeleteCount = null;
   byId('save-list').textContent = list ? 'Save list' : 'Create list';
   ui.listDialog.showModal();
 }
@@ -430,34 +344,21 @@ ui.view.addEventListener('change', () => {
   if (views.includes(view)) update((current) => { current.view = view; });
 });
 
-function starTask(id, force = false) {
-  update((current) => {
-    const task = current.tasks.find((item) => item.id === id);
-    if (task) {
-      task.starred = force || !task.starred;
-      task.example = false;
-    }
-  });
+function starTask(id) {
+  update((current) => PanelPlanBoard.starTask(current, id));
 }
 
 function openActions(task) {
   actionTaskId = task.id;
   byId('action-task').textContent = task.title;
   byId('move-destination').innerHTML = '<option value="">Choose a list</option>' + destinationOptions(task.destination);
+  byId('move-task').disabled = true;
   ui.actionDialog.showModal();
 }
 
 function moveTask(id, destination) {
   let movedTo;
-  update((current) => {
-    const target = [dump, ...panels, ...current.lists].find((list) => list.id === destination);
-    const task = current.tasks.find((item) => item.id === id);
-    if (target && task && task.destination !== destination) {
-      task.destination = destination;
-      task.example = false;
-      movedTo = listDetails(target, current).title;
-    }
-  });
+  update((current) => { movedTo = PanelPlanBoard.moveTask(current, id, destination); });
   if (movedTo) notify(`Moved to ${movedTo}.`);
 }
 
@@ -477,7 +378,7 @@ function endTaskDrag() {
 
 function dropListAt(target) {
   const list = target.closest('[data-drop-list]');
-  return list && list.dataset.dropList !== taskDrag.origin ? list : null;
+  return list && canMoveTask(taskDrag.task, list.dataset.dropList) ? list : null;
 }
 
 document.addEventListener('dragstart', (event) => {
@@ -488,7 +389,7 @@ document.addEventListener('dragstart', (event) => {
 
   endTaskDrag();
   const row = grip.closest('.task');
-  taskDrag = { id: task.id, origin: grip.closest('[data-drop-list]').dataset.dropList, row, highlight: null };
+  taskDrag = { task, row, highlight: null };
   event.dataTransfer.setData('text/plain', task.id);
   event.dataTransfer.effectAllowed = 'move';
   row.classList.add('dragging');
@@ -512,21 +413,33 @@ document.addEventListener('drop', (event) => {
   if (!taskDrag || !event.dataTransfer) return;
   event.preventDefault();
   const list = dropListAt(event.target);
-  const id = taskDrag.id;
+  const id = taskDrag.task.id;
   const matches = event.dataTransfer.getData('text/plain') === id;
   endTaskDrag();
-  if (list && matches) {
-    if (list.dataset.dropList === focus.id) starTask(id, true);
-    else moveTask(id, list.dataset.dropList);
-  }
+  if (list && matches) moveTask(id, list.dataset.dropList);
+  finishDragRefresh();
 });
 
-document.addEventListener('dragend', endTaskDrag);
+function finishDragRefresh() {
+  if (!pendingStorageRefresh) return;
+  pendingStorageRefresh = false;
+  refreshBrowserState();
+  render();
+}
+
+document.addEventListener('dragend', () => {
+  endTaskDrag();
+  finishDragRefresh();
+});
 
 byId('move-destination').addEventListener('change', (event) => {
-  if (!event.target.value) return;
+  byId('move-task').disabled = !event.target.value;
+});
+byId('move-task').addEventListener('click', () => {
+  const destination = byId('move-destination').value;
+  if (!destination) return;
   ui.actionDialog.close();
-  moveTask(actionTaskId, event.target.value);
+  moveTask(actionTaskId, destination);
 });
 byId('edit-task').addEventListener('click', () => {
   const task = state.tasks.find(({ id }) => id === actionTaskId);
@@ -584,7 +497,7 @@ document.addEventListener('change', (event) => {
 
 document.addEventListener('input', (event) => {
   const input = event.target;
-  if (input.name === 'title' || input.name === 'titles') input.setCustomValidity('');
+  if (['title', 'titles', 'items'].includes(input.name)) input.setCustomValidity('');
   if (input.form?.dataset.quickAdd) sizeQuickEntry(input);
 });
 
@@ -593,27 +506,13 @@ ui.taskForm.addEventListener('submit', (event) => {
   const fields = ui.taskForm.elements;
   const taskId = editingTask;
   const titles = taskId ? [requireTitle(fields.title)].filter(Boolean) : taskTitles(fields.titles);
-  if (!titles.length) return;
+  if (!titles?.length) return;
   const destination = fields.destination.value;
   const due = fields.due.value;
   const daily = fields.daily.checked;
   const starred = fields.starred.checked;
   ui.taskDialog.close();
-  update((current) => {
-    const exists = [dump, ...panels, ...current.lists].some((list) => list.id === destination);
-    const target = exists ? destination : dump.id;
-    if (taskId) {
-      const task = current.tasks.find((item) => item.id === taskId);
-      if (task) {
-        const day = dailyDate();
-        const done = isTaskDone(task, day);
-        Object.assign(task, { title: titles[0], destination: target, due, daily, starred, example: false });
-        setTaskDone(task, done, day);
-      }
-    } else {
-      current.tasks.push(...titles.map((title) => newTask(title, target, due, daily, starred)));
-    }
-  });
+  update((current) => saveTasks(current, { id: taskId, titles, destination, due, daily, starred }));
   if (state.hidden.includes(destination)) {
     const list = [dump, ...state.lists].find(({ id }) => id === destination);
     if (list) notify(`Saved in ${listDetails(list).title}.`);
@@ -628,7 +527,8 @@ ui.listForm.addEventListener('submit', (event) => {
 
   const listId = editingList;
   const appearance = listAppearance({ title, description: fields.description.value, color: fields.color.value });
-  const itemTitles = fields.items.value.split(/\r?\n/).map((item) => item.trim()).filter(Boolean);
+  const itemTitles = taskTitles(fields.items, false);
+  if (!itemTitles) return;
   const newListId = newId();
   ui.listDialog.close();
   update((current) => {
@@ -638,7 +538,7 @@ ui.listForm.addEventListener('submit', (event) => {
       else if (defaults.some(({ id }) => id === listId)) current.listSettings[listId] = appearance;
     } else {
       current.lists.push({ id: newListId, ...appearance });
-      current.tasks.push(...itemTitles.map((item) => newTask(item, newListId)));
+      saveTasks(current, { titles: itemTitles, destination: newListId });
     }
   });
   if (!listId && state.view === 'all') {
@@ -653,14 +553,11 @@ ui.sideLists.addEventListener('submit', (event) => {
   const form = event.target;
   const input = form.elements.titles;
   const titles = taskTitles(input);
-  if (!titles.length) return;
+  if (!titles?.length) return;
 
   const destination = form.dataset.quickAdd;
   input.value = '';
-  update((current) => {
-    const exists = destination === dump.id || current.lists.some((list) => list.id === destination);
-    current.tasks.push(...titles.map((title) => newTask(title, exists ? destination : dump.id)));
-  });
+  update((current) => saveTasks(current, { titles, destination }));
   focusControl(`quick-${destination}`);
 });
 
@@ -676,7 +573,7 @@ byId('delete-task').addEventListener('click', () => {
     notify('Task deleted.', () => {
       update((current) => {
         if (!current.tasks.some((task) => task.id === id)) {
-          const exists = [dump, ...panels, ...current.lists].some((list) => list.id === deleted.destination);
+          const exists = destinationLists(current).some((list) => list.id === deleted.destination);
           current.tasks.push(exists ? deleted : { ...deleted, destination: dump.id });
         }
       });
@@ -685,7 +582,28 @@ byId('delete-task').addEventListener('click', () => {
 });
 
 byId('delete-list').addEventListener('click', () => {
+  refreshBrowserState();
+  const count = state.tasks.filter((task) => task.destination === editingList).length;
+  if (count) {
+    approvedDeleteCount = count;
+    byId('delete-list-message').textContent = `This will also delete ${count} ${count === 1 ? 'task' : 'tasks'}.`;
+    byId('delete-list-confirmation').hidden = false;
+    byId('confirm-delete-list').focus();
+  } else {
+    deleteList(0);
+  }
+});
+byId('confirm-delete-list').addEventListener('click', () => deleteList(approvedDeleteCount));
+
+function deleteList(approvedCount) {
+  refreshBrowserState();
   const id = editingList;
+  if (state.tasks.filter((task) => task.destination === id).length !== approvedCount) {
+    byId('delete-list-confirmation').hidden = true;
+    byId('delete-list').focus();
+    notify('The list changed. Review it before deleting.');
+    return;
+  }
   let deletedList;
   let deletedTasks;
   let wasHidden;
@@ -694,6 +612,10 @@ byId('delete-list').addEventListener('click', () => {
     deletedList = current.lists.find((list) => list.id === id);
     if (!deletedList) return;
     deletedTasks = current.tasks.filter((task) => task.destination === id);
+    if (deletedTasks.length !== approvedCount) {
+      deletedList = null;
+      return;
+    }
     wasHidden = current.hidden.includes(id);
     current.lists = current.lists.filter((list) => list.id !== id);
     current.tasks = current.tasks.filter((task) => task.destination !== id);
@@ -710,7 +632,7 @@ byId('delete-list').addEventListener('click', () => {
       });
     });
   }
-});
+}
 
 ui.clearExamples.addEventListener('click', () => {
   let deletedTasks;
@@ -757,18 +679,21 @@ document.addEventListener('keydown', (event) => {
   }
 });
 window.addEventListener('storage', (event) => {
-  if (bridge || (event.key !== storageKey && event.key !== null)) return;
-  state = readState() ?? examples();
+  if (native || (event.key !== storageKey && event.key !== null)) return;
+  if (taskDrag) {
+    pendingStorageRefresh = true;
+    return;
+  }
+  refreshBrowserState();
   render();
 });
+
 function refreshDaily() {
-  render();
-  clearTimeout(dailyTimer);
   const now = new Date();
-  const next = new Date(now);
-  next.setHours(6, 0, 0, 0);
-  if (next <= now) next.setDate(next.getDate() + 1);
-  dailyTimer = setTimeout(refreshDaily, next - now);
+  if (!taskDrag) render(now);
+  clearTimeout(dailyTimer);
+  const timeout = taskDrag ? 1000 : Math.max(0, nextDailyReset(now).getTime() - Date.now());
+  dailyTimer = setTimeout(refreshDaily, timeout);
 }
 
 window.addEventListener('focus', () => {
@@ -779,9 +704,8 @@ document.addEventListener('visibilitychange', () => {
 });
 
 function importBackup(text) {
-  let incoming;
-  try { incoming = normalize(JSON.parse(text)); } catch { incoming = null; }
-  if (!incoming) {
+  const { status, board: incoming } = decodeBoard(text);
+  if (status !== 'ready') {
     notify('Choose a valid Panel Plan backup.');
     return;
   }
@@ -805,8 +729,8 @@ function importBackup(text) {
 
 byId('export-board').addEventListener('click', () => {
   const json = JSON.stringify(state, null, 2);
-  if (bridge) {
-    bridge.postMessage({ action: 'export', json });
+  if (native) {
+    native.exportBackup(state);
     return;
   }
   const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
@@ -817,7 +741,7 @@ byId('export-board').addEventListener('click', () => {
   setTimeout(() => URL.revokeObjectURL(url), 3000);
 });
 byId('import-board').addEventListener('click', () => {
-  if (bridge) bridge.postMessage({ action: 'import' });
+  if (native) native.importBackup();
   else byId('backup-file').click();
 });
 byId('backup-file').addEventListener('change', async (event) => {
@@ -832,18 +756,12 @@ byId('backup-file').addEventListener('change', async (event) => {
   }
 });
 
-if (bridge) {
-  const windowButton = byId('toggle-window');
+if (native) {
   windowButton.hidden = false;
-  windowButton.addEventListener('click', () => bridge.postMessage({ action: 'toggle-window' }));
-  window.panelPlanSetWindowed = (windowed) => {
-    windowButton.textContent = windowed ? 'Back to Menu Bar' : 'Open in Window';
-  };
+  windowButton.addEventListener('click', native.toggleWindow);
   byId('quit-app').hidden = false;
-  byId('quit-app').addEventListener('click', () => bridge.postMessage({ action: 'quit' }));
-  window.panelPlanImport = importBackup;
-  window.panelPlanSaveError = () => notify('Could not save. Export a backup to keep these changes.');
+  byId('quit-app').addEventListener('click', native.quit);
 }
 
+showStorageStatus(initial.status);
 refreshDaily();
-if (!bridge) saveState();

@@ -8,7 +8,7 @@ It opens as a compact menu bar panel for quick capture and can expand into a ful
 
 - Full-width **Focus** list for starred priorities
 - **All**, **Focus**, and **Core 4** saved views
-- Drag-and-drop tasks between lists, including the Dump Zone and Focus
+- Move tasks between lists by dragging or using Task actions. Dropping a task on Focus stars it and keeps its home list.
 - Optional daily recurrence that resets a task at 6:00 a.m. local time
 - Editable list titles, subtitles, and colors
 - Custom side lists with show/hide controls
@@ -19,12 +19,13 @@ It opens as a compact menu bar panel for quick capture and can expand into a ful
 ## Project layout
 
 ```text
-dist/      HTML, CSS, JavaScript, and bundled font used by the interface
-native/    Swift AppKit/WKWebView shell, Info.plist, and build script
-docs/      Local development workflow documentation
+dist/      Static web interface, board rules, persistence, and bundled font
+native/    AppKit/WKWebView shell, Board.json file storage, and build script
+tests/     Dependency-free JavaScript and Swift tests
+docs/      Architecture decisions, review retrospective, and development workflow
 ```
 
-The interface is dependency-free HTML, CSS, and JavaScript. The native shell is a small Swift AppKit application containing a shared `WKWebView` that moves between the menu bar popover and the full window.
+The interface uses dependency-free HTML, CSS, and JavaScript. It loads directly from disk. The board rules and saved-data migration run independently of the DOM. An event-driven Swift AppKit shell moves a shared `WKWebView` between the menu bar popover and the full window. See [the architecture decision](docs/adr/0001-separate-board-rules-from-storage-and-ui.md) and the [engineering retrospective](docs/retrospective.md).
 
 ## Build the macOS app
 
@@ -41,12 +42,25 @@ sh native/build.sh ./PanelPlan.app
 open ./PanelPlan.app
 ```
 
-The local build is ad-hoc signed. For distribution without macOS security prompts, sign with an Apple Developer ID certificate and notarize the resulting app.
+The build stages a fresh bundle and checks its ad-hoc signature before replacing the requested output. For distribution without macOS security prompts, sign with an Apple Developer ID certificate and notarize the resulting app.
 
 ## Run the web interface
 
-Open `dist/index.html` directly in a browser. Browser data is saved in local storage under the key `panel-plan-v1` and is separate from data saved by the native app.
+Open `dist/index.html` directly in a browser. Browser data is saved in local storage under the key `panel-plan-v1` and is separate from data saved by the native app. Some browsers restrict local storage for files opened directly. Serving `dist/` from localhost gives the browser a stable origin.
+
+Use **Export backup** and **Import backup** to move tasks between installations. Imports merge by task ID. If saved data is damaged or a write fails, Panel Plan keeps the original and shows a storage warning. Export a backup to retain the tasks currently on screen before relaunching or resolving the storage problem.
+
+## Run the tests
+
+Use Node.js 22 or newer for the browser-independent tests. The native storage test requires the Swift compiler.
+
+```sh
+TZ=America/Los_Angeles node --test tests/*.test.cjs
+panel_test_dir="$(mktemp -d)"
+swiftc -module-cache-path "$panel_test_dir/modules" native/BoardFile.swift tests/BoardFileTests.swift -o "$panel_test_dir/board-file-tests"
+"$panel_test_dir/board-file-tests"
+```
 
 ## Version
 
-Current release: **2.5 (build 7)**
+Current release: **2.5 (build 8)**

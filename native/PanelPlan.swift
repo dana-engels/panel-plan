@@ -3,22 +3,22 @@ import UniformTypeIdentifiers
 import WebKit
 
 @MainActor
-final class PanelPlanApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMessageHandler, WKNavigationDelegate {
+final class PanelPlanApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMessageHandlerWithReply, WKNavigationDelegate {
     private let popover = NSPopover()
     private let popoverHost = NSView()
     private var item: NSStatusItem?
     private var webView: WKWebView?
     private var boardWindow: NSWindow?
-    private let fileManager = FileManager.default
-
-    private var boardURL: URL {
-        fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    private var windowed = false
+    private let page = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "Board")
+    private let boardFile = BoardFile(
+        url: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("PanelPlan", isDirectory: true)
             .appendingPathComponent("Board.json")
-    }
+    )
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        guard let page = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "Board") else {
+        guard page != nil else {
             displayError("Panel Plan could not find its board.")
             NSApp.terminate(nil)
             return
@@ -26,16 +26,7 @@ final class PanelPlanApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
 
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
-        configuration.userContentController.add(self, name: "panelPlan")
-        if let data = try? Data(contentsOf: boardURL),
-           let object = try? JSONSerialization.jsonObject(with: data),
-           let json = try? JSONSerialization.data(withJSONObject: object),
-           let source = String(data: json, encoding: .utf8) {
-            configuration.userContentController.addUserScript(
-                WKUserScript(source: "window.panelPlanInitialState = " + source + ";",
-                             injectionTime: .atDocumentStart, forMainFrameOnly: true)
-            )
-        }
+        configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "panelPlan")
 
         let web = WKWebView(frame: .zero, configuration: configuration)
         web.navigationDelegate = self
@@ -46,7 +37,7 @@ final class PanelPlanApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
         popover.contentViewController = controller
         popover.behavior = .transient
         popover.contentSize = NSSize(width: 980, height: 690)
-        web.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
+        loadBoard()
 
         let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         status.button?.image = NSImage(systemSymbolName: "checkmark.square", accessibilityDescription: "Panel Plan")
@@ -56,6 +47,23 @@ final class PanelPlanApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
         status.button?.action = #selector(toggleBoard)
         item = status
         DispatchQueue.main.async { self.showBoard() }
+    }
+
+    private func loadBoard() {
+        guard let web = webView, let page else { return }
+        let snapshot = boardFile.load()
+        let controller = web.configuration.userContentController
+        controller.removeAllUserScripts()
+        if let encoded = try? JSONEncoder().encode(snapshot) {
+            let json = String(decoding: encoded, as: UTF8.self)
+            let source = "window.panelPlanSnapshot = \(json); window.panelPlanWindowed = \(windowed);"
+            controller.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
+        web.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        loadBoard()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -69,11 +77,15 @@ final class PanelPlanApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
     }
 
     private func showBoard() {
-        if let window = boardWindow, window.isVisible || window.isMiniaturized {
+        if windowed, let window = boardWindow {
             showBoardWindow(window)
             return
         }
 
+        showPopover()
+    }
+
+    private func showPopover() {
         guard !popover.isShown, let button = item?.button else { return }
         if let area = button.window?.screen?.visibleFrame {
             popover.contentSize = NSSize(width: min(980, area.width - 28), height: min(690, area.height - 44))
@@ -93,9 +105,9 @@ final class PanelPlanApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
     }
 
     private func toggleWindow() {
-        if let window = boardWindow, window.isVisible {
+        if windowed, let window = boardWindow {
             window.close()
-            showBoard()
+            showPopover()
             return
         }
 
@@ -105,6 +117,7 @@ final class PanelPlanApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
         popover.close()
         popover.animates = true
         mountBoard(in: host)
+        windowed = true
         webView?.evaluateJavaScript("window.panelPlanSetWindowed(true)")
         showBoardWindow(window)
     }
@@ -135,40 +148,49 @@ final class PanelPlanApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
 
     func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow, window === boardWindow else { return }
+        windowed = false
         mountBoard(in: popoverHost)
         webView?.evaluateJavaScript("window.panelPlanSetWindowed(false)")
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        let page = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "Board")
-        decisionHandler(navigationAction.request.url?.standardizedFileURL == page?.standardizedFileURL ? .allow : .cancel)
+        decisionHandler(isBoardPage(navigationAction.request.url) ? .allow : .cancel)
     }
 
-    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard message.frameInfo.isMainFrame,
+    private func isBoardPage(_ url: URL?) -> Bool {
+        guard let url, url.isFileURL, let page else { return false }
+        return url.standardizedFileURL == page.standardizedFileURL
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage,
+                               replyHandler: @escaping (Any?, String?) -> Void) {
+        guard message.name == "panelPlan", message.webView === webView, message.frameInfo.isMainFrame,
+              isBoardPage(message.frameInfo.request.url),
               let payload = message.body as? [String: Any],
-              let action = payload["action"] as? String else { return }
+              let action = payload["action"] as? String else {
+            replyHandler(nil, "Invalid Panel Plan message.")
+            return
+        }
 
         switch action {
         case "save":
-            guard let json = payload["json"] as? String else { return }
-            do {
-                try fileManager.createDirectory(at: boardURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try Data(json.utf8).write(to: boardURL, options: .atomic)
-            } catch {
-                webView?.evaluateJavaScript("window.panelPlanSaveError()")
-            }
+            let status = (payload["json"] as? String).map(boardFile.save) ?? "write-failed"
+            replyHandler(status, nil)
         case "export":
             if let json = payload["json"] as? String { exportBackup(json) }
+            replyHandler(nil, nil)
         case "import":
             importBackup()
+            replyHandler(nil, nil)
         case "toggle-window":
             toggleWindow()
+            replyHandler(nil, nil)
         case "quit":
+            replyHandler(nil, nil)
             NSApp.terminate(nil)
         default:
-            break
+            replyHandler(nil, "Unknown Panel Plan action.")
         }
     }
 
@@ -179,10 +201,10 @@ final class PanelPlanApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
         panel.nameFieldStringValue = "Panel-Plan-backup.json"
         panel.canCreateDirectories = true
         panel.begin { response in
+            defer { self.showBoard() }
             guard response == .OK, let url = panel.url else { return }
             do { try Data(json.utf8).write(to: url, options: .atomic) }
             catch { self.displayError("The backup could not be saved.") }
-            self.showBoard()
         }
     }
 
@@ -192,6 +214,7 @@ final class PanelPlanApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
         panel.allowedContentTypes = [.json]
         panel.allowsMultipleSelection = false
         panel.begin { response in
+            defer { self.showBoard() }
             guard response == .OK, let url = panel.url else { return }
             do {
                 let values = try url.resourceValues(forKeys: [.fileSizeKey])
@@ -202,8 +225,7 @@ final class PanelPlanApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
                 let text = try String(contentsOf: url, encoding: .utf8)
                 self.webView?.callAsyncJavaScript("window.panelPlanImport(text)", arguments: ["text": text],
                                                    in: nil, in: .page)
-                self.showBoard()
-            } catch {
+                } catch {
                 self.displayError("The backup could not be opened.")
             }
         }

@@ -7,6 +7,9 @@
   <meta name="description" content="A four-panel to-do board with a Dump Zone and checklists.">
   <title>Panel Plan</title>
   <link rel="stylesheet" href="styles.css">
+  <script src="board.js" defer></script>
+  <script src="persistence.js" defer></script>
+  <script src="native-bridge.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -37,6 +40,7 @@
       </div>
     </header>
 
+    <p class="storage-status" id="storage-status" role="status" hidden></p>
     <div class="focus-list" id="focus-list"></div>
     <div class="workbench" id="workbench">
       <main class="board" aria-labelledby="board-title">
@@ -74,6 +78,7 @@
       <p id="action-task"></p>
       <label>Move to <select id="move-destination" autofocus></select></label>
       <div class="action-buttons">
+        <button type="button" id="move-task" class="button button-ink" disabled>Move task</button>
         <button type="button" id="edit-task" class="button button-paper">Edit details</button>
       </div>
     </div>
@@ -117,6 +122,10 @@
         <label>Subtitle <span class="optional">Optional</span><input name="description" type="text" maxlength="80"></label>
         <label class="color-setting">Header color <input name="color" type="color" value="#fae1a7"></label>
         <label id="list-items-label">Items <span class="optional">One per line</span><textarea name="items" rows="5" maxlength="12000" placeholder="Pick up library books&#10;Drop off returns"></textarea></label>
+      </div>
+      <div class="dialog-content" id="delete-list-confirmation" hidden>
+        <p id="delete-list-message"></p>
+        <button type="button" class="button button-paper danger" id="confirm-delete-list">Delete list and tasks</button>
       </div>
       <div class="dialog-actions">
         <button type="button" class="text-button danger" id="delete-list" hidden>Delete list</button>

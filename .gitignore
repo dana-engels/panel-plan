@@ -2,7 +2,10 @@
 .swift-cache/
 .scratch/
 .openai/
-PanelPlan.app/
+*.app/
+.panel-plan-build.*/
+Board.json
+Panel-Plan-backup*.json
 outputs/
 *.zip
 
