@@ -5,7 +5,7 @@ const {
   isTaskDone, setTaskDone, newId, examples, emptyBoard, listAppearance, taskBatch,
   destinationLists, saveTasks, canMoveTask, tasksFor, boardView,
 } = PanelPlanBoard;
-const { storageKey, browserStore, decodeBoard } = PanelPlanPersistence;
+const { storageKey, backupKey, browserStore, decodeBoard } = PanelPlanPersistence;
 
 function listDetails(list, board = state) {
   return PanelPlanBoard.listDetails(list, board);
@@ -41,11 +41,12 @@ const native = PanelPlanNative.connect(window, {
   importBackup,
 });
 const storage = native ?? browserStore(() => window.localStorage);
-const initial = native
-  ? (native.initial.status === 'ready' ? decodeBoard(native.initial.text) : native.initial)
-  : storage.refresh();
-let state = initial.board ?? (initial.status === 'missing' && !native ? examples() : emptyBoard());
-const blockedNativeSave = native && ['invalid', 'unavailable'].includes(initial.status);
+let snapshot = native ? native.initial : storage.refresh();
+if (native && snapshot.status === 'ready') {
+  snapshot = { ...snapshot, ...decodeBoard(snapshot.text) };
+}
+let recovery = recoveryBoard(snapshot);
+let state = snapshot.board ?? (snapshot.status === 'missing' && !recovery && !native ? examples() : emptyBoard());
 let saveSequence = 0;
 
 let editingTask = null;
@@ -62,21 +63,37 @@ const expandedLists = new Set();
 
 const storageMessages = {
   invalid: 'Saved data is damaged. The original was preserved. Export a backup to keep what is on screen.',
+  'missing-with-backup': 'The saved board is missing. You can restore its last backup.',
+  'backup-failed': 'Your board was saved, but its automatic backup could not be updated.',
+  'restore-failed': 'The backup could not be restored. The saved board was left in place.',
   unavailable: 'Saved data could not be read. Export a backup before closing or reloading.',
   conflict: 'Saved data changed elsewhere. Export a backup before closing or reloading.',
   'write-failed': 'Changes are still on screen. Export a backup if saving continues to fail.',
 };
+
+function recoveryBoard(current) {
+  if (!['invalid', 'missing'].includes(current.status)) return null;
+  const backup = decodeBoard(current.backup ?? null);
+  return backup.status === 'ready' ? { text: current.backup, board: backup.board } : null;
+}
 
 function showStorageStatus(status) {
   const message = storageMessages[status] ?? '';
   const banner = byId('storage-status');
   if (banner.textContent !== message) banner.textContent = message;
   banner.hidden = !message;
+  byId('restore-board').hidden = !recovery;
+}
+
+function snapshotStatus() {
+  return snapshot.status === 'missing' && recovery ? 'missing-with-backup' : snapshot.status;
 }
 
 async function saveState() {
   const sequence = ++saveSequence;
-  const status = blockedNativeSave ? initial.status : await storage.save(state);
+  const current = snapshotStatus();
+  const blocked = native && ['invalid', 'unavailable', 'missing-with-backup'].includes(current);
+  const status = blocked ? current : await storage.save(state);
   if (sequence === saveSequence) showStorageStatus(status);
 }
 
@@ -84,9 +101,11 @@ function refreshBrowserState() {
   if (native) return;
   const latest = storage.refresh();
   if (!latest) return;
-  showStorageStatus(latest.status);
+  snapshot = latest;
+  recovery = recoveryBoard(snapshot);
+  showStorageStatus(snapshotStatus());
   if (latest.status === 'ready') state = latest.board;
-  if (latest.status === 'missing') state = examples();
+  if (latest.status === 'missing' && !recovery) state = examples();
 }
 
 function update(change) {
@@ -679,7 +698,7 @@ document.addEventListener('keydown', (event) => {
   }
 });
 window.addEventListener('storage', (event) => {
-  if (native || (event.key !== storageKey && event.key !== null)) return;
+  if (native || ![storageKey, backupKey, null].includes(event.key)) return;
   if (taskDrag) {
     pendingStorageRefresh = true;
     return;
@@ -763,5 +782,45 @@ if (native) {
   byId('quit-app').addEventListener('click', native.quit);
 }
 
-showStorageStatus(initial.status);
+const restoreDialog = byId('restore-dialog');
+const confirmRestore = byId('confirm-restore');
+const cancelRestore = byId('cancel-restore');
+let selectedRecovery;
+
+restoreDialog.addEventListener('cancel', (event) => {
+  if (confirmRestore.disabled) event.preventDefault();
+});
+
+byId('restore-board').addEventListener('click', () => {
+  if (!recovery) return;
+  selectedRecovery = recovery;
+  restoreDialog.showModal();
+});
+
+confirmRestore.addEventListener('click', async () => {
+  const selected = selectedRecovery;
+  if (!selected) return;
+  confirmRestore.disabled = true;
+  cancelRestore.disabled = true;
+  ++saveSequence;
+  const status = await storage.restore(selected.text);
+  confirmRestore.disabled = false;
+  cancelRestore.disabled = false;
+  restoreDialog.close();
+  if (status !== 'ready') {
+    showStorageStatus(status === 'write-failed' ? 'restore-failed' : status);
+    return;
+  }
+  snapshot = { status: 'ready' };
+  recovery = null;
+  quickDrafts.clear();
+  for (const field of ui.sideLists.querySelectorAll('textarea')) field.value = '';
+  state = selected.board;
+  showStorageStatus('ready');
+  render();
+  byId('new-task').focus();
+  notify('Board restored from its last backup.');
+});
+
+showStorageStatus(snapshotStatus());
 refreshDaily();

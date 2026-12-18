@@ -177,6 +177,9 @@ final class PanelPlanApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
         case "save":
             let status = (payload["json"] as? String).map(boardFile.save) ?? "write-failed"
             replyHandler(status, nil)
+        case "restore":
+            let status = (payload["json"] as? String).map(boardFile.restore) ?? "write-failed"
+            replyHandler(status, nil)
         case "export":
             if let json = payload["json"] as? String { exportBackup(json) }
             replyHandler(nil, nil)

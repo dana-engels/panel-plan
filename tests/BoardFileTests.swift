@@ -26,6 +26,21 @@ struct BoardFileTests {
         precondition(second.save(initial) == "unavailable", "An unreadable save is preserved")
         let preserved = try Data(contentsOf: url)
         precondition(preserved == invalidBytes, "The unreadable file remains byte-for-byte intact")
+        let backup = try String(contentsOf: directory.appendingPathComponent("Board.last-known-good.json"), encoding: .utf8)
+        precondition(backup == updated, "The last successful save is backed up")
+        let snapshot = second.load()
+        precondition(snapshot["backup"] == updated, "An unreadable board still exposes the snapshot")
+        precondition(second.restore(updated) == "ready", "Explicit restore repairs the damaged board")
+        precondition(second.load()["text"] == updated, "Restored tasks survive reload")
+        let recoveryFiles = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        let archived = try recoveryFiles.filter { $0.lastPathComponent.hasPrefix("Board.damaged-") }.map { try Data(contentsOf: $0) }
+        precondition(archived == [invalidBytes], "Restore keeps the damaged bytes separately")
+
+        try Data("{".utf8).write(to: url, options: .atomic)
+        precondition(second.load()["status"] == "invalid", "Truncated JSON is rejected")
+        try Data(initial.utf8).write(to: url, options: .atomic)
+        precondition(second.restore(updated) == "conflict", "Restore will not replace a more recent external write")
+
         print("BoardFile tests passed")
     }
 }

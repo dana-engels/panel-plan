@@ -20,6 +20,7 @@ const PanelPlanNative = {
     return {
       initial: host.panelPlanSnapshot ?? { status: 'unavailable' },
       save: (board) => send('save', JSON.stringify(board)),
+      restore: (text) => send('restore', text),
       exportBackup: (board) => send('export', JSON.stringify(board, null, 2)),
       importBackup: () => send('import'),
       toggleWindow: () => send('toggle-window'),

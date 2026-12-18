@@ -4,6 +4,8 @@ const PanelPlanPersistence = (() => {
   const { panels, dump, focus, defaults, views, listAppearance } =
     typeof module === 'undefined' ? PanelPlanBoard : require('./board.js');
   const storageKey = 'panel-plan-v1';
+  const backupKey = 'panel-plan-v1-last-known-good';
+  const damagedKey = 'panel-plan-v1-damaged';
 
   function validDate(value) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -86,35 +88,66 @@ const PanelPlanPersistence = (() => {
 
   function browserStore(getStorage) {
     let lastText;
+    let lastBackup;
     let status = 'unavailable';
     let dirty = false;
 
     return {
       refresh() {
         if (dirty) return null;
-        let text;
+        let text, backup;
         try {
-          text = getStorage().getItem(storageKey);
+          const storage = getStorage();
+          text = storage.getItem(storageKey);
+          backup = storage.getItem(backupKey);
         } catch {
           status = 'unavailable';
           return { status };
         }
-        if (text === lastText && status !== 'unavailable') return null;
+        if (text === lastText && backup === lastBackup && status !== 'unavailable') return null;
         lastText = text;
+        lastBackup = backup;
         const snapshot = decodeBoard(text);
         status = snapshot.status;
-        return snapshot;
+        return { ...snapshot, backup };
       },
 
       save(board) {
         dirty = true;
         if (status === 'invalid' || status === 'unavailable') return status;
+        if (status === 'missing' && decodeBoard(lastBackup).status === 'ready') return 'missing-with-backup';
+        let storage, text;
         try {
-          const storage = getStorage();
+          storage = getStorage();
           if (storage.getItem(storageKey) !== lastText) return 'conflict';
-          const text = JSON.stringify(board);
+          text = JSON.stringify(board);
           storage.setItem(storageKey, text);
           lastText = text;
+          status = 'ready';
+          dirty = false;
+        } catch {
+          return 'write-failed';
+        }
+
+        try {
+          storage.setItem(backupKey, text);
+          lastBackup = text;
+          return 'ready';
+        } catch {
+          return 'backup-failed';
+        }
+      },
+
+      restore(text) {
+        if (status !== 'invalid' && status !== 'missing') return 'conflict';
+        if (decodeBoard(text).status !== 'ready') return 'write-failed';
+        try {
+          const storage = getStorage();
+          if (storage.getItem(storageKey) !== lastText || storage.getItem(backupKey) !== text) return 'conflict';
+          if (lastText !== null) storage.setItem(damagedKey, lastText);
+          storage.setItem(storageKey, text);
+          lastText = text;
+          lastBackup = text;
           status = 'ready';
           dirty = false;
           return 'ready';
@@ -125,7 +158,7 @@ const PanelPlanPersistence = (() => {
     };
   }
 
-  return { storageKey, decodeBoard, browserStore };
+  return { storageKey, backupKey, decodeBoard, browserStore };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = PanelPlanPersistence;

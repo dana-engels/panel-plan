@@ -5,6 +5,8 @@
 *.app/
 .panel-plan-build.*/
 Board.json
+Board.last-known-good.json
+Board.damaged-*.json
 Panel-Plan-backup*.json
 outputs/
 *.zip

@@ -62,7 +62,13 @@ The build stages a fresh bundle and checks its ad-hoc signature before replacing
 
 Open `dist/index.html` directly in a browser. Browser data is saved in local storage under the key `panel-plan-v1` and is separate from data saved by the native app. Some browsers restrict local storage for files opened directly. Serving `dist/` from localhost gives the browser a stable origin.
 
-Use **Export backup** and **Import backup** to move tasks between installations. Imports merge by task ID. If saved data is damaged or a write fails, Panel Plan keeps the original and shows a storage warning. Export a backup to retain the tasks currently on screen before relaunching or resolving the storage problem.
+Use **Export backup** and **Import backup** to move tasks between installations. Imports merge by task ID.
+
+## Recover a saved board
+
+After a successful edit, Panel Plan saves a separate local snapshot. If the current save goes missing or becomes unreadable, choose **Restore last backup** and confirm. Export first if you want to keep unsaved or partially recovered tasks shown on screen.
+
+On macOS, the snapshot is `Board.last-known-good.json` alongside `Board.json`. Restoring keeps any damaged file as a separate `Board.damaged-*.json` copy. The browser uses separate keys in the same local storage, so clearing site data can remove both the board and its backup. Export a backup to keep a copy outside the app’s storage.
 
 ## Run the tests
 

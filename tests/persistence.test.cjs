@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { browserStore, decodeBoard, storageKey } = require('../dist/persistence.js');
+const { browserStore, decodeBoard, storageKey, backupKey } = require('../dist/persistence.js');
 
 test('a malformed saved document survives opening the board and attempted edits', () => {
   const saved = new Map([[storageKey, '{"tasks":[']]);
@@ -70,13 +70,16 @@ test('recoverable tasks are shown, while an incomplete recovery locks the origin
 });
 
 function fakeLocalStorage(raw) {
+  const values = new Map([[storageKey, raw]]);
   return {
-    raw,
+    get raw() { return this.getItem(storageKey); },
+    set raw(text) { values.set(storageKey, text); },
     failWrite: false,
-    getItem() { return this.raw; },
-    setItem(_, text) {
-      if (this.failWrite) throw Error('Simulated quota exhaustion');
-      this.raw = text;
+    failKey: null,
+    getItem(key) { return values.get(key) ?? null; },
+    setItem(key, text) {
+      if (this.failWrite || key === this.failKey) throw Error('Simulated quota exhaustion');
+      values.set(key, text);
     },
   };
 }
@@ -107,4 +110,61 @@ test('failed or stale reads never write over data from a different session', () 
   const unavailable = browserStore(() => { throw Error('Storage disabled'); });
   assert.equal(unavailable.refresh().status, 'unavailable');
   assert.equal(unavailable.save(board), 'unavailable');
+});
+
+test('a corrupted primary is restored explicitly from the latest successful save', () => {
+  const local = fakeLocalStorage(null);
+  let store = browserStore(() => local);
+  assert.equal(store.refresh().status, 'missing');
+  const board = { tasks: [{ id: 'safe', title: 'Saved task' }] };
+  assert.equal(store.save(board), 'ready');
+  const broken = '{"tasks":[';
+  local.raw = broken;
+
+  store = browserStore(() => local);
+  const { status, backup } = store.refresh();
+  assert.equal(status, 'invalid');
+  assert.equal(local.raw, broken);
+  assert.equal(store.save({ tasks: [] }), 'invalid');
+  assert.equal(store.restore(backup), 'ready');
+  assert.equal(local.getItem('panel-plan-v1-damaged'), broken);
+  assert.deepEqual(JSON.parse(local.raw), board);
+  assert.equal(store.save({ tasks: [...board.tasks, { id: 'next', title: 'After restore' }] }), 'ready');
+  assert.equal(JSON.parse(local.getItem(backupKey)).tasks.length, 2);
+});
+
+test('a missing primary with a valid backup waits for restore, and restore rejects a stale primary', () => {
+  const local = fakeLocalStorage(null);
+  const backup = '{"tasks":[{"id":"safe","title":"Saved task"}]}';
+  local.setItem(backupKey, backup);
+  const store = browserStore(() => local);
+  assert.equal(store.refresh().backup, backup);
+  assert.equal(store.save({ tasks: [] }), 'missing-with-backup');
+  local.raw = '{"tasks":[]}';
+  assert.equal(store.restore(backup), 'conflict');
+  assert.equal(local.raw, '{"tasks":[]}');
+});
+
+test('a failed backup write leaves the primary saved and retains the prior backup', () => {
+  const local = fakeLocalStorage(null);
+  const store = browserStore(() => local);
+  store.refresh();
+  assert.equal(store.save({ tasks: [] }), 'ready');
+  local.failKey = backupKey;
+  assert.equal(store.save({ tasks: [{ id: 'saved', title: 'Saved despite backup error' }] }), 'backup-failed');
+  assert.equal(JSON.parse(local.raw).tasks.length, 1);
+  assert.equal(local.getItem(backupKey), '{"tasks":[]}');
+});
+
+test('restore rejects a corrupted backup and preserves the primary if archival fails', () => {
+  const local = fakeLocalStorage('{');
+  const backup = '{"tasks":[]}';
+  local.setItem(backupKey, backup);
+  const store = browserStore(() => local);
+  store.refresh();
+  assert.equal(store.restore('{"tasks":[null]}'), 'write-failed');
+  local.failKey = 'panel-plan-v1-damaged';
+  assert.equal(store.restore(backup), 'write-failed');
+  assert.equal(local.raw, '{');
+  assert.equal(local.getItem(backupKey), backup);
 });

@@ -41,6 +41,7 @@
     </header>
 
     <p class="storage-status" id="storage-status" role="status" hidden></p>
+    <button type="button" class="button button-paper" id="restore-board" hidden>Restore last backup</button>
     <div class="focus-list" id="focus-list"></div>
     <div class="workbench" id="workbench">
       <main class="board" aria-labelledby="board-title">
@@ -132,6 +133,17 @@
         <button type="submit" class="button button-ink" id="save-list">Create list</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="restore-dialog" aria-labelledby="restore-title">
+    <div class="dialog-heading"><h2 id="restore-title">Restore last backup</h2></div>
+    <div class="dialog-content">
+      <p>This replaces the board on screen with the last saved backup. Export an unsaved board first if you want to keep it.</p>
+    </div>
+    <div class="dialog-actions">
+      <button type="button" class="button button-paper" id="cancel-restore" data-close autofocus>Cancel</button>
+      <button type="button" class="button button-ink" id="confirm-restore">Restore board</button>
+    </div>
   </dialog>
 
   <div class="toast" id="toast" hidden><span id="toast-text" role="status"></span><button type="button" id="undo" hidden>Undo</button></div>
